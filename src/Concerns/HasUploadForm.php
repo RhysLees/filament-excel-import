@@ -5,8 +5,8 @@ namespace EightyNine\ExcelImport\Concerns;
 use Closure;
 use EightyNine\ExcelImport\ValidationImport;
 use Filament\Forms\Components\Field;
-use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\FileUpload;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Components\Section;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -54,6 +54,7 @@ trait HasUploadForm
     {
         $this->validationRules = $rules;
         $this->validate = true;
+        $this->enableColumnMapping = true;
 
         return $this;
     }
@@ -106,46 +107,37 @@ trait HasUploadForm
             call_user_func($this->uploadField, $this->getUploadField()) :
             $this->getUploadField();
 
-        // If column mapping is enabled, make the upload field live and store headers on upload
+        // If column mapping is enabled, make the upload field live and ensure temp file (like Filament ImportAction)
         if ($this->isColumnMappingEnabled()) {
             $uploadField
                 ->live()
-                ->afterStateUpdated(function ($state, callable $set) {
-                    if (empty($state)) {
-                        $set('_excel_headers', null);
-                        return;
-                    }
-
-                    // Get the first file if it's an array
-                    $file = is_array($state) ? reset($state) : $state;
-                    
-                    if (empty($file)) {
-                        $set('_excel_headers', null);
-                        return;
-                    }
-
-                    // Resolve the file path
-                    $filePath = $this->resolveUploadedFilePath($file);
-                    
-                    if ($filePath && file_exists($filePath)) {
-                        $headers = $this->getExcelHeaders($filePath);
-                        $set('_excel_headers', ! empty($headers) ? json_encode($headers) : null);
-                    } else {
-                        $set('_excel_headers', null);
-                    }
-                });
+                ->storeFiles(false);
         }
 
         $formFields[] = $uploadField;
 
-        // Add column mapping fields if enabled
+        // Add column mapping fields if enabled (like Filament ImportAction - target fields from validation rules)
         if ($this->isColumnMappingEnabled()) {
-            // Hidden field to store headers
-            $formFields[] = Hidden::make('_excel_headers');
-
+            if (function_exists('ray')) {
+                ray('HasUploadForm: adding Map Columns section', ['isColumnMappingEnabled' => true]);
+            }
             $formFields[] = Section::make(__('excel-import::excel-import.map_columns'))
-                ->schema(fn ($get) => $this->getColumnMappingFieldsFromHeaders($get('_excel_headers')))
-                ->visible(fn ($get) => ! empty($get('_excel_headers')))
+                ->schema(function (Get $get): array {
+                    $file = $get('upload');
+                    if (function_exists('ray')) {
+                        ray('Section schema closure: upload state', ['hasFile' => $file !== null, 'isTemporaryUploadedFile' => $file instanceof TemporaryUploadedFile]);
+                    }
+                    if (! $file instanceof TemporaryUploadedFile) {
+                        if (function_exists('ray')) {
+                            ray('Section schema: no file or not TemporaryUploadedFile, returning []');
+                        }
+
+                        return [];
+                    }
+
+                    return $this->getColumnMappingFieldsFromFile($file);
+                })
+                ->visible(fn (Get $get): bool => $get('upload') instanceof TemporaryUploadedFile)
                 ->collapsible();
         }
 
@@ -156,19 +148,78 @@ trait HasUploadForm
         return $formFields;
     }
 
-    protected function getColumnMappingFieldsFromHeaders(?string $headersJson): array
+    protected function getColumnMappingFieldsFromFile(TemporaryUploadedFile $file): array
     {
-        if (empty($headersJson)) {
+        $path = $file->getRealPath();
+        if (function_exists('ray')) {
+            ray('getColumnMappingFieldsFromFile', ['path' => $path, 'pathOk' => $path !== false, 'readable' => $path !== false && is_readable($path)]);
+        }
+        if ($path === false) {
+            if (function_exists('ray')) {
+                ray('getColumnMappingFieldsFromFile: getRealPath() false');
+            }
+
             return [];
         }
 
-        $headers = json_decode($headersJson, true);
-        
-        if (empty($headers) || ! is_array($headers)) {
-            return [];
+        // When using S3/remote disk, getRealPath() returns the storage key (e.g. "local/livewire-tmp/...")
+        // which is not a local path. Copy to a temp file so Excel can read it.
+        $localPath = $path;
+        $tempPath = null;
+        if (! is_readable($path)) {
+            $tempPath = $this->copyUploadToTempFile($file);
+            if ($tempPath === null) {
+                if (function_exists('ray')) {
+                    ray('getColumnMappingFieldsFromFile: failed to copy to temp file');
+                }
+
+                return [];
+            }
+            $localPath = $tempPath;
         }
 
-        return $this->buildColumnMappingFields($headers);
+        try {
+            $fields = $this->getColumnMappingFields($localPath);
+            if (function_exists('ray')) {
+                ray('getColumnMappingFieldsFromFile result', ['fieldsCount' => count($fields)]);
+            }
+
+            return $fields;
+        } finally {
+            if ($tempPath !== null && file_exists($tempPath)) {
+                @unlink($tempPath);
+            }
+        }
+    }
+
+    /**
+     * Copy a TemporaryUploadedFile (e.g. from S3) to a local temp file so we can read it.
+     * Required when the upload disk is remote (S3, etc.) because getRealPath() returns the storage key, not a filesystem path.
+     */
+    protected function copyUploadToTempFile(TemporaryUploadedFile $file): ?string
+    {
+        try {
+            $contents = $file->get();
+            $extension = strtolower(pathinfo($file->getClientOriginalName(), PATHINFO_EXTENSION) ?: 'xlsx');
+            if (! preg_match('/^[a-z0-9]+$/i', $extension)) {
+                $extension = 'xlsx';
+            }
+            $tmpPath = tempnam(sys_get_temp_dir(), 'excel_import_');
+            if ($tmpPath === false) {
+                return null;
+            }
+            $pathWithExt = $tmpPath . '.' . $extension;
+            if (file_put_contents($pathWithExt, $contents) === false) {
+                @unlink($tmpPath);
+
+                return null;
+            }
+            @unlink($tmpPath);
+
+            return $pathWithExt;
+        } catch (\Throwable) {
+            return null;
+        }
     }
 
     protected function resolveUploadedFilePath(mixed $uploadedFile): ?string

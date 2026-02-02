@@ -5,8 +5,10 @@ namespace EightyNine\ExcelImport\Concerns;
 use Closure;
 use Filament\Forms\Components\Select;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use Maatwebsite\Excel\Concerns\ToCollection;
 use Maatwebsite\Excel\Concerns\WithHeadingRow;
+use Maatwebsite\Excel\Excel as ExcelType;
 use Maatwebsite\Excel\Facades\Excel;
 
 trait HasColumnMapping
@@ -49,56 +51,163 @@ trait HasColumnMapping
     /**
      * Get the Excel file headers from the uploaded file
      *
-     * @param string $filePath
+     * @param string $filePath Path to the Excel file
      * @return array
      */
     protected function getExcelHeaders(string $filePath): array
     {
+        if (function_exists('ray')) {
+            ray('getExcelHeaders', $filePath, ['readable' => is_readable($filePath), 'exists' => file_exists($filePath)]);
+        }
         try {
-            // Use Excel::toArray to read the file with headings
-            $data = Excel::toArray(new class implements ToCollection, WithHeadingRow {
-                public function collection(Collection $collection) {}
-            }, $filePath);
-            
-            if (empty($data) || empty($data[0]) || empty($data[0][0])) {
-                return [];
+            $readerType = $this->getReaderTypeForPath($filePath);
+            $data = Excel::toArray(
+                new class implements ToCollection, WithHeadingRow {
+                    public function collection(Collection $collection) {}
+                },
+                $filePath,
+                null,
+                $readerType
+            );
+
+            if (empty($data) || empty($data[0])) {
+                return $this->getExcelHeadersFromFirstRowOnly($filePath);
             }
 
-            // Get headers from the first row's keys
-            $headers = array_keys($data[0][0]);
-            
-            if (empty($headers)) {
-                return [];
+            // Get headers from the first data row's keys (WithHeadingRow uses first row as keys)
+            $firstRowKeys = array_keys($data[0][0]);
+
+            if (empty($firstRowKeys)) {
+                return $this->getExcelHeadersFromFirstRowOnly($filePath);
             }
 
-            // Create a mapping of key => display label
+            // Create a mapping of key => display label (keys match Maatwebsite's slug format)
             $headerOptions = [];
-            foreach ($headers as $key) {
-                // Convert snake_case to Title Case for display
+            foreach ($firstRowKeys as $key) {
                 $headerOptions[$key] = str($key)->replace('_', ' ')->title()->toString();
+            }
+
+            if (function_exists('ray')) {
+                ray('getExcelHeaders result (from data row keys)', $headerOptions);
             }
 
             return $headerOptions;
         } catch (\Exception $e) {
+            if (function_exists('ray')) {
+                ray('getExcelHeaders exception', $e->getMessage());
+            }
+
+            return $this->getExcelHeadersFromFirstRowOnly($filePath);
+        }
+    }
+
+    /**
+     * Read headers when the file has only a header row (no data rows).
+     * WithHeadingRow uses the first row as keys, so when there are no data rows we must read the first row raw.
+     */
+    protected function getExcelHeadersFromFirstRowOnly(string $filePath): array
+    {
+        try {
+            $readerType = $this->getReaderTypeForPath($filePath);
+            $data = Excel::toArray(
+                new class implements ToCollection {
+                    public function collection(Collection $collection) {}
+                },
+                $filePath,
+                null,
+                $readerType
+            );
+
+            if (empty($data) || empty($data[0]) || empty($data[0][0])) {
+                return [];
+            }
+
+            $firstRow = $data[0][0];
+            $headerOptions = [];
+
+            foreach ($firstRow as $value) {
+                $value = trim((string) $value);
+                if ($value === '') {
+                    continue;
+                }
+                $key = Str::slug($value, '_');
+                $headerOptions[$key] = $value;
+            }
+
+            if (function_exists('ray')) {
+                ray('getExcelHeadersFromFirstRowOnly result', $headerOptions);
+            }
+
+            return $headerOptions;
+        } catch (\Exception $e) {
+            if (function_exists('ray')) {
+                ray('getExcelHeadersFromFirstRowOnly exception', $e->getMessage());
+            }
+
             return [];
         }
     }
 
     /**
+     * Resolve reader type from path extension so Maatwebsite Excel can read the file.
+     * When path has no extension (e.g. temp file), default to XLSX.
+     */
+    protected function getReaderTypeForPath(string $filePath): ?string
+    {
+        $extension = strtolower(pathinfo($filePath, PATHINFO_EXTENSION) ?? '');
+        $map = [
+            'xlsx' => ExcelType::XLSX,
+            'xlsm' => ExcelType::XLSX,
+            'xltx' => ExcelType::XLSX,
+            'xltm' => ExcelType::XLSX,
+            'xls' => ExcelType::XLS,
+            'xlt' => ExcelType::XLS,
+            'ods' => ExcelType::ODS,
+            'csv' => ExcelType::CSV,
+            'tsv' => ExcelType::TSV,
+        ];
+
+        return $map[$extension] ?? ExcelType::XLSX;
+    }
+
+    /**
      * Generate column mapping form fields from a file path
      *
-     * @param string $filePath
+     * @param string $filePath Path to the Excel file
      * @return array
      */
     protected function getColumnMappingFields(string $filePath): array
     {
-        $headers = $this->getExcelHeaders($filePath);
-        
-        if (empty($headers)) {
+        if (function_exists('ray')) {
+            ray('getColumnMappingFields', $filePath, ['readable' => is_readable($filePath)]);
+        }
+        if ($filePath === '' || ! is_readable($filePath)) {
+            if (function_exists('ray')) {
+                ray('getColumnMappingFields: skipping - invalid path');
+            }
+
             return [];
         }
 
-        return $this->buildColumnMappingFields($headers);
+        $headers = $this->getExcelHeaders($filePath);
+
+        if (function_exists('ray')) {
+            ray('getColumnMappingFields headers', $headers, ['count' => count($headers)]);
+        }
+        if (empty($headers)) {
+            if (function_exists('ray')) {
+                ray('getColumnMappingFields: no headers');
+            }
+
+            return [];
+        }
+
+        $fields = $this->buildColumnMappingFields($headers);
+        if (function_exists('ray')) {
+            ray('getColumnMappingFields built fields count', count($fields));
+        }
+
+        return $fields;
     }
 
     /**
@@ -109,13 +218,21 @@ trait HasColumnMapping
      */
     protected function buildColumnMappingFields(array $headers): array
     {
-        if (empty($headers)) {
+        $targetFields = $this->getTargetFieldsForMapping();
+        if (function_exists('ray')) {
+            ray('buildColumnMappingFields', ['targetFields' => $targetFields, 'headers' => $headers]);
+        }
+        if (empty($headers) || empty($targetFields)) {
+            if (function_exists('ray')) {
+                ray('buildColumnMappingFields: empty headers or targetFields');
+            }
+
             return [];
         }
 
         $fields = [];
-        
-        foreach ($this->mappableFields as $field) {
+
+        foreach ($targetFields as $field) {
             // Try to auto-match the field
             $defaultValue = $this->autoMatchField($field, $headers);
             
@@ -211,13 +328,36 @@ trait HasColumnMapping
     }
 
     /**
-     * Check if column mapping is enabled
+     * Get target fields for column mapping: from mapColumns() or from validation rule keys (like Filament ImportAction).
+     *
+     * @return array<int, string>
+     */
+    protected function getTargetFieldsForMapping(): array
+    {
+        if (! empty($this->mappableFields)) {
+            if (function_exists('ray')) {
+                ray('getTargetFieldsForMapping from mappableFields', $this->mappableFields);
+            }
+
+            return $this->mappableFields;
+        }
+        $rules = property_exists($this, 'validationRules') ? ($this->validationRules ?? []) : [];
+        $keys = array_keys($rules);
+        if (function_exists('ray')) {
+            ray('getTargetFieldsForMapping from validationRules', $keys, ['rules_keys' => array_keys($rules)]);
+        }
+
+        return array_values($keys);
+    }
+
+    /**
+     * Check if column mapping is enabled (we have target fields to map).
      *
      * @return bool
      */
     public function isColumnMappingEnabled(): bool
     {
-        return $this->enableColumnMapping;
+        return $this->enableColumnMapping || ! empty($this->getTargetFieldsForMapping());
     }
 
     /**
