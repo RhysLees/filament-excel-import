@@ -10,6 +10,7 @@ trait HasExcelImportAction
 {
     use BelongsToTable;
     use CanCustomiseActionSetup;
+    use HasColumnMapping;
     use HasCustomCollectionMethod;
     use HasFormActionHooks;
     use HasSampleExcelFile;
@@ -89,6 +90,12 @@ trait HasExcelImportAction
                         $this->beforeValidationMutator :
                         $this->afterValidationMutator;
                 $importObject->setAfterValidationMutator($afterValidationMutator);
+            }
+
+            // Set column mapping if enabled
+            if (method_exists($importObject, 'setColumnMapping') && $this->isColumnMappingEnabled()) {
+                $columnMapping = $data['column_mapping'] ?? null;
+                $importObject->setColumnMapping($columnMapping);
             }
 
             try {

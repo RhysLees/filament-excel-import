@@ -50,6 +50,12 @@ class ExcelImportRelationshipAction extends Action
                 $importObject->setAfterValidationMutator($afterValidationMutator);
             }
 
+            // Set column mapping if enabled
+            if (method_exists($importObject, 'setColumnMapping') && $this->isColumnMappingEnabled()) {
+                $columnMapping = $data['column_mapping'] ?? null;
+                $importObject->setColumnMapping($columnMapping);
+            }
+
             try {
                 Excel::import($importObject, $data['upload']);
 

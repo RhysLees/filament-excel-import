@@ -261,6 +261,123 @@ In some cases you may want to mutate the data before or after validation, in ord
 
 ```
 
+### Column Mapping
+
+**New in v4.x+**: You can now enable column mapping to allow users to map their Excel columns to your expected database fields. This is useful when users have Excel files with different column names than what your application expects.
+
+#### Basic Usage
+
+```php
+protected function getHeaderActions(): array
+{
+    return [
+        \EightyNine\ExcelImport\ExcelImportAction::make()
+            ->mapColumns(['name', 'sku', 'barcode']) // Enable column mapping for these fields
+            ->validateUsing([
+                'name' => 'required|max:255',
+                'sku' => 'required|max:255',
+                'barcode' => 'nullable|max:255',
+            ]),
+        Actions\CreateAction::make(),
+    ];
+}
+```
+
+#### How It Works
+
+When column mapping is enabled, a "Map Columns" section appears below the file upload field after the user uploads their Excel file. This section shows Select fields for each mappable field, allowing users to choose which Excel column maps to each expected field.
+
+#### Example Scenario
+
+Your application expects these fields:
+- `name`
+- `sku`
+- `barcode`
+
+But the user's Excel file has these columns:
+- "Item no." (should map to `sku`)
+- "Product Name" (should map to `name`)
+- "Barcode Number" (should map to `barcode`)
+
+With column mapping enabled, users will see a form where they can select which Excel column maps to each expected field. The system automatically tries to match columns based on similarity, but users can change the mappings as needed.
+
+#### Auto-Matching
+
+The system automatically tries to match Excel columns to expected fields based on:
+- Exact matches (case-insensitive, ignoring spaces and underscores)
+- Partial matches (if one contains the other)
+
+For example:
+- `product_name` will auto-match to "Product Name"
+- `sku` will auto-match to "SKU" or "Item SKU"
+- `email` will auto-match to "Email Address"
+
+#### Customizing Column Mapping Fields
+
+You can customize the column mapping form fields:
+
+```php
+\EightyNine\ExcelImport\ExcelImportAction::make()
+    ->mapColumns(['name', 'sku', 'barcode'])
+    ->modifyColumnMappingFields(function (array $fields, array $headers) {
+        // $fields is an array of Select components
+        // $headers is an array of Excel column headers
+        
+        // Customize the fields
+        foreach ($fields as $field) {
+            $field->helperText('Custom help text');
+        }
+        
+        return $fields;
+    })
+```
+
+#### Complete Example
+
+```php
+use Filament\Forms\Components\Select;
+
+protected function getHeaderActions(): array
+{
+    return [
+        \EightyNine\ExcelImport\ExcelImportAction::make()
+            ->disk(config('filesystems.use_disk.private'))
+            ->visibility('private')
+            ->color('primary')
+            ->use(ProductExcelImport::class)
+            ->mapColumns(['name', 'sku', 'barcode']) // Enable column mapping
+            ->beforeUploadField([
+                Select::make('supplier_id')
+                    ->label('Supplier')
+                    ->options(fn () => Supplier::pluck('name', 'id'))
+                    ->searchable()
+                    ->preload(),
+            ])
+            ->beforeImport(function (array $data, $livewire, $excelImportAction) {
+                $excelImportAction->customImportData([
+                    'supplier_id' => $data['supplier_id'] ?? null,
+                ]);
+            })
+            ->validateUsing([
+                'name' => 'required|max:255',
+                'sku' => 'required|max:255',
+                'barcode' => 'nullable|max:255',
+            ])
+            ->sampleExcel(
+                sampleData: [
+                    ['name' => 'Example Product', 'sku' => 'SKU-001', 'barcode' => '1234567890123'],
+                    ['name' => 'Another Product', 'sku' => 'SKU-002', 'barcode' => ''],
+                ],
+                fileName: 'products-sample.xlsx',
+                sampleButtonLabel: 'Download Sample',
+            ),
+        Actions\CreateAction::make(),
+    ];
+}
+```
+
+For more detailed examples, see [COLUMN_MAPPING_EXAMPLE.md](COLUMN_MAPPING_EXAMPLE.md).
+
 ### Sample Excel File
 You can allow users to download a sample excel file by using the `sampleExcel` method. This method accepts an array of data, a file name, an export class and a sample button label.
 

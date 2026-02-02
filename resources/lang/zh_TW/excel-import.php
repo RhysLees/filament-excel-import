@@ -24,4 +24,12 @@ return [
     'file_empty_error' => '上傳的檔案為空或沒有有效資料。',
     'header_read_error' => '無法讀取上傳檔案的標題行。',
     'missing_headers_error' => '缺少必需的標題欄：:missing。期望的標題欄：:expected',
+    
+    // 列映射
+    'upload_file' => '上傳檔案',
+    'map_columns' => '映射欄位',
+    'additional_fields' => '附加資訊',
+    'select_column' => '選擇欄位',
+    'map_excel_column_to_field' => '將Excel欄位映射到 :field 欄位',
+    'import' => '匯入',
 ];

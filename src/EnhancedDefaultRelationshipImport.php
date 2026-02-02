@@ -20,6 +20,8 @@ class EnhancedDefaultRelationshipImport implements ToCollection, WithHeadingRow
 
     protected ?Closure $afterValidationMutator = null;
 
+    protected ?array $columnMapping = null;
+
     public function __construct(
         public string $model,
         public array $attributes = [],
@@ -47,6 +49,34 @@ class EnhancedDefaultRelationshipImport implements ToCollection, WithHeadingRow
     public function setAfterValidationMutator(Closure $closure): void
     {
         $this->afterValidationMutator = $closure;
+    }
+
+    public function setColumnMapping(?array $columnMapping): void
+    {
+        $this->columnMapping = $columnMapping;
+    }
+
+    protected function applyColumnMapping(array $row): array
+    {
+        if (empty($this->columnMapping)) {
+            return $row;
+        }
+
+        $mappedRow = [];
+        
+        foreach ($this->columnMapping as $targetField => $sourceColumn) {
+            // Get the value from the source column
+            $mappedRow[$targetField] = $row[$sourceColumn] ?? null;
+        }
+
+        // Keep any additional fields that weren't mapped
+        foreach ($row as $key => $value) {
+            if (! in_array($key, $this->columnMapping)) {
+                $mappedRow[$key] = $value;
+            }
+        }
+
+        return $mappedRow;
     }
 
     /**
@@ -137,6 +167,10 @@ class EnhancedDefaultRelationshipImport implements ToCollection, WithHeadingRow
             foreach ($collection as $row) {
 
                 $data = $row->toArray();
+                
+                // Apply column mapping if set
+                $data = $this->applyColumnMapping($data);
+                
                 if (filled($this->additionalData)) {
                     $data = array_merge($data, $this->additionalData);
                 }

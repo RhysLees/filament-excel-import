@@ -24,4 +24,12 @@ return [
     'file_empty_error' => '上传的文件为空或没有有效数据。',
     'header_read_error' => '无法读取上传文件的标题行。',
     'missing_headers_error' => '缺少必需的标题列：:missing。期望的标题列：:expected',
+    
+    // 列映射
+    'upload_file' => '上传文件',
+    'map_columns' => '映射列',
+    'additional_fields' => '附加信息',
+    'select_column' => '选择列',
+    'map_excel_column_to_field' => '将Excel列映射到 :field 字段',
+    'import' => '导入',
 ];

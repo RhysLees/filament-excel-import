@@ -24,4 +24,12 @@ return [
     'file_empty_error' => 'The uploaded file is empty or has no valid data.',
     'header_read_error' => 'Unable to read the header row from the uploaded file.',
     'missing_headers_error' => 'Missing required headers: :missing. Expected headers: :expected',
+    
+    // Column Mapping
+    'upload_file' => 'Upload File',
+    'map_columns' => 'Map Columns',
+    'additional_fields' => 'Additional Information',
+    'select_column' => 'Select a column',
+    'map_excel_column_to_field' => 'Map the Excel column to the :field field',
+    'import' => 'Import',
 ];
